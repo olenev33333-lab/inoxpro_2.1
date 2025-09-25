@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Админка — заявки и товары</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    :root { --bg: transparent; --muted: rgba(255,255,255,.65); }
+    body { padding: 24px; }
+    h1 { margin: 0 0 8px; }
+    .tabs { display:flex; gap:12px; margin: 16px 0 24px; }
+    .tabs button { padding:10px 14px; border-radius:12px; border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.04); cursor:pointer; }
+    .tabs button.active { background:rgba(0,255,170,.12); border-color:rgba(0,255,170,.35); }
+    .panel { display:none; }
+    .panel.active { display:block; }
+
+    table { width:100%; border-collapse: collapse; }
+    th, td { text-align:left; padding:10px 12px; border-bottom:1px solid rgba(255,255,255,.08); vertical-align: top; }
+    th { opacity:.75; font-weight:700; }
+
+    .mini { opacity:.7; font-size:12px; white-space:nowrap; }
+    .nowrap { white-space:nowrap; }
+    .items { font-size:13px; line-height:1.4; white-space: pre-line; }
+
+    .grid { display:grid; gap:12px; grid-template-columns: 1fr 1fr; }
+    .card { padding:14px; border-radius:14px; border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.03); }
+    .row { display:flex; align-items:center; gap:10px; }
+    input[type="text"], input[type="number"] { width:100%; padding:10px 12px; border-radius:10px; border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.03); color:inherit; }
+    input[type="file"] { display:block; opacity:.8; }
+    .btn { padding:8px 12px; border-radius:10px; border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.04); cursor:pointer; }
+    .btn.primary { background:linear-gradient(90deg,#22e7b6,#14caa2); border:0; color:#031; font-weight:700; }
+    .btn.ghost { background:rgba(255,255,255,.04); }
+    .thumb { width:56px; height:56px; border-radius:10px; overflow:hidden; background:rgba(255,255,255,.06); }
+    .thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+
+    .danger { color: #ff7d7d; }
+    .hint { font-size:12px; opacity:.7; }
+  </style>
+</head>
+<body>
+  <h1>Админка</h1>
+  <div class="hint">Если что-то «не появляется», это кэш. Обнови страницу с очисткой.</div>
+
+  <div class="tabs">
+    <button class="active" data-tab="orders">Заявки</button>
+    <button data-tab="products">Товары</button>
+  </div>
+
+  <!-- ЗАЯВКИ -->
+  <div class="panel active" id="panel-orders">
+    <table id="tbl-orders">
+      <thead>
+        <tr>
+          <th class="nowrap">№</th>
+          <th>Дата</th>
+          <th>Имя</th>
+          <th>Телефон</th>
+          <th>Email</th>
+          <th>Сегмент</th>
+          <th>Комментарий</th>
+          <th>Состав</th>
+          <th class="nowrap">Итого</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <!-- ТОВАРЫ -->
+  <div class="panel" id="panel-products">
+    <div class="card" style="margin-bottom:16px;">
+      <h3 style="margin-top:0;">Создать товар</h3>
+      <div class="grid">
+        <label>Название<br><input id="p-title" type="text" placeholder="Стеллаж 400×700×2000" /></label>
+        <label>Цена, ₽<br><input id="p-price" type="number" min="0" step="1" placeholder="17000" /></label>
+      </div>
+      <div class="row" style="margin:12px 0;">
+        <label>Фото&nbsp;<input id="p-file" type="file" accept="image/*" /></label>
+        <button class="btn primary" id="btn-create">Сохранить</button>
+      </div>
+      <div class="hint">Фото сначала загружается, затем создаётся карточка с ссылкой на файл.</div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">Список товаров</h3>
+      <table id="tbl-products">
+        <thead>
+          <tr>
+            <th>№</th>
+            <th></th>
+            <th>Название</th>
+            <th>Цена</th>
+            <th>Фото</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+const $ = (s, r=document) => r.querySelector(s);
+const $$ = (s, r=document) => Array.from(r.querySelectorAll(s));
+const esc = s => String(s||'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const fmt = n => (Number(n)||0).toLocaleString('ru-RU') + ' ₽';
+const parseJSON = s => { try { return JSON.parse(s||'[]') } catch { return [] } };
+
+$$('.tabs button').forEach(b=>b.addEventListener('click', () => {
+  $$('.tabs button').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active');
+  const t = b.dataset.tab;
+  $$('.panel').forEach(p=>p.classList.remove('active'));
+  $('#panel-'+t).classList.add('active');
+}));
+
+async function loadOrders(){
+  const r = await fetch('/api/requests');
+  const rows = await r.json();
+  const tb = $('#tbl-orders tbody');
+  tb.innerHTML = '';
+  for (const row of rows) {
+    const items = parseJSON(row.items_json);
+    const pretty = items.length
+      ? items.map((x,i)=>`${i+1}. ${x.title} — ${x.qty} шт. × ${fmt(x.price)} = ${fmt(x.sum || x.price*(x.qty||1))}`).join('\n')
+      : '';
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="nowrap mini">#${row.id}</td>
+      <td class="mini">${esc(row.created_at)}</td>
+      <td>${esc(row.name||'')}</td>
+      <td>${esc(row.phone||'')}</td>
+      <td>${esc(row.email||'')}</td>
+      <td>${esc(row.segment||'')}</td>
+      <td>${esc(row.comment||'')}</td>
+      <td class="items">${esc(pretty)}</td>
+      <td class="nowrap">${esc(row.items_total_human||'')}</td>
+    `;
+    tb.appendChild(tr);
+  }
+}
+
+async function loadProducts(){
+  const r = await fetch('/api/products');
+  const rows = await r.json();
+  const tb = $('#tbl-products tbody');
+  tb.innerHTML = '';
+  for (const p of rows) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="mini">#${p.id}</td>
+      <td><div class="thumb">${p.image_url ? `<img src="${esc(p.image_url)}">` : ''}</div></td>
+      <td><input type="text" value="${esc(p.title||'')}" class="inp-title"></td>
+      <td><input type="number" min="0" step="1" value="${Number(p.price)||0}" class="inp-price" style="width:120px"></td>
+      <td>
+        <div class="row">
+          <input type="text" value="${esc(p.image_url||'')}" class="inp-url" placeholder="/uploads/xxx.jpg" style="width:280px">
+          <input type="file" class="inp-file" accept="image/*">
+          <button class="btn ghost btn-upload">Загрузить</button>
+        </div>
+      </td>
+      <td class="nowrap">
+        <button class="btn primary btn-save">Сохранить</button>
+        <button class="btn danger btn-del">Удалить</button>
+      </td>`;
+
+    tr.querySelector('.btn-upload').addEventListener('click', async () => {
+      const fileInput = tr.querySelector('.inp-file');
+      if (!fileInput.files[0]) return alert('Выберите файл');
+      const fd = new FormData();
+      fd.append('file', fileInput.files[0]);
+      const r = await fetch('/api/upload', { method: 'POST', body: fd });
+      const data = await r.json();
+      if (data.url) {
+        tr.querySelector('.inp-url').value = data.url;
+        tr.querySelector('.thumb').innerHTML = `<img src="${data.url}">`;
+      }
+    });
+    tr.querySelector('.btn-save').addEventListener('click', async () => {
+      const title = tr.querySelector('.inp-title').value.trim();
+      const price = Number(tr.querySelector('.inp-price').value)||0;
+      const image_url = tr.querySelector('.inp-url').value.trim();
+      await fetch('/api/products/'+p.id, {
+        method: 'PUT',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ title, price, image_url })
+      });
+      await loadProducts();
+    });
+    tr.querySelector('.btn-del').addEventListener('click', async () => {
+      if (!confirm('Удалить товар #'+p.id+'?')) return;
+      await fetch('/api/products/'+p.id, { method:'DELETE' });
+      await loadProducts();
+    });
+    tb.appendChild(tr);
+  }
+}
+
+$('#btn-create')?.addEventListener('click', async () => {
+  const title = $('#p-title').value.trim();
+  const price = Number($('#p-price').value)||0;
+  let image_url = '';
+  const file = $('#p-file').files[0];
+  if (file) {
+    const fd = new FormData();
+    fd.append('file', file);
+    const r = await fetch('/api/upload', { method: 'POST', body: fd });
+    const data = await r.json();
+    image_url = data.url || '';
+  }
+  await fetch('/api/products', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ title, price, image_url })
+  });
+  $('#p-title').value = ''; $('#p-price').value = ''; $('#p-file').value = '';
+  await loadProducts();
+});
+
+loadOrders();
+loadProducts();
+</script>
+</body>
+</html>
+
+
